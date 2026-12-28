@@ -1,0 +1,1 @@
+{ "name": "Talenmark", "short_name": "Talenmark", "start_url": "/portal", "display": "standalone", "background_color": "#ffffff", "theme_color": "#ffffff", "icons": [{ "src": "/mark.svg", "sizes": "any", "type": "image/svg+xml" }] }

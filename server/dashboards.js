@@ -1,0 +1,68 @@
+// Module dashboards. Every figure goes through the same permission filter as the lists.
+import { all, get, now, today, addDays } from './db.js';
+import { AppError, access, employeeOf, getList, report, titleOf, whereFor } from './engine.js';
+import { byName } from './meta.js';
+import { leaveBalance } from './automation.js';
+
+const OPEN_LEAD = ['status', 'in', ['New', 'Contacted', 'Qualified', 'Site Visit', 'Negotiation']];
+const OPEN_TASK = ['status', 'in', ['Open', 'Working', 'Review']];
+
+export function dashboard(module, user, { from, to, vertical, project } = {}) {
+  const t = today(); const cards = []; const charts = []; const lists = [];
+  const can = (dt) => !!access(user, dt).r;
+  // Date, vertical and project filters apply wherever a record has that field.
+  const scope = (dt) => { const d = byName[dt]; const f = []; const has = (n) => d.data.some((x) => x.name === n); if (from && d.date) f.push([d.date, '>=', from]); if (to && d.date) f.push([d.date, '<=', to]); const v = has('vertical') ? 'vertical' : has('category') && dt === 'Project' ? 'category' : null; if (vertical && v) f.push([v, '=', vertical]); const p = dt === 'Lead' ? 'project_interest' : has('project') ? 'project' : null; if (project && p) f.push([p, '=', project]); if (project && dt === 'Project') f.push(['id', '=', project]); return f; };
+  const agg = (dt, expr, filters) => { const [w, p] = whereFor(dt, user, { filters: [...scope(dt), ...filters] }); return get(`SELECT ${expr} v FROM ${byName[dt].table} WHERE ${w}`, ...p).v || 0; };
+  const card = (label, dt, filters = [], o = {}) => { if (can(dt)) { const value = agg(dt, o.sum ? `SUM("${o.sum}")` : o.avg ? `AVG("${o.avg}")` : 'COUNT(*)', filters); cards.push({ label, value, format: o.sum ? 'currency' : o.avg ? 'percent' : 'number', tone: o.bad && value ? 'bad' : undefined, slug: byName[dt].slug, filters: [...scope(dt), ...filters] }); } };
+  const chart = (title, dt, group, o = {}) => { if (can(dt)) { let data = report(dt, user, { group, measure: o.measure, filters: [...scope(dt), ...(o.filters || [])] }).map((r) => ({ label: r.label, value: r.value })); const fl = byName[dt].data.find((x) => x.name === group); if (o.stages) data = fl.options.map((s) => ({ label: s, value: data.find((x) => x.label === s)?.value || 0 })); else if (data.length > 8) data = [...data.slice(0, 7), { label: 'Other', value: data.slice(7).reduce((s, x) => s + x.value, 0) }]; charts.push({ title, data, type: 'bar', format: o.measure && o.measure !== 'progress' ? 'currency' : o.measure ? 'percent' : 'number' }); } };
+  const table = (title, dt, filters, sort, empty) => { if (can(dt)) { const r = getList(dt, user, { filters: [...(project || vertical ? scope(dt).filter(([f]) => f !== byName[dt].date) : []), ...filters], sort, limit: 6 }); lists.push({ title, doctype: dt, slug: byName[dt].slug, filters, empty, ...r }); } };
+
+  if (module === 'Sales') {
+    card('Total leads', 'Lead'); card('Active leads', 'Lead', [OPEN_LEAD]); card('Follow-ups overdue', 'Lead', [OPEN_LEAD, ['next_follow_up', '<', now()], ['next_follow_up', '!=', '']], { bad: true }); card('Won', 'Lead', [['status', '=', 'Won']]);
+    if (can('Lead')) { const won = agg('Lead', 'COUNT(*)', [['status', '=', 'Won']]); const n = agg('Lead', 'COUNT(*)', []); cards.push({ label: 'Conversion', value: n ? (won / n) * 100 : 0, format: 'percent', slug: 'lead', filters: scope('Lead') }); }
+    card('Booking value', 'Booking', [['status', '!=', 'Cancelled']], { sum: 'value' }); card('Payments overdue', 'Payment', [['status', '=', 'Overdue']], { sum: 'amount', bad: true });
+    chart('Leads by stage', 'Lead', 'status', { stages: true }); chart('Leads by source', 'Lead', 'source'); chart('Leads by project', 'Lead', 'project_interest', { filters: [['project_interest', '!=', '']] }); chart('Leads by salesperson', 'Lead', 'assigned_to'); chart('Why leads were lost', 'Lead', 'lost_reason', { filters: [['status', '=', 'Lost']] });
+    if (can('Lead')) charts.push({ title: 'New leads per week', type: 'line', format: 'number', data: weekly('Lead', user, scope('Lead')) });
+    if (can('Sales Target')) { const month = t.slice(0, 7); const rows = getList('Sales Target', user, { filters: [['month', '=', month]], limit: 50 }).rows.map((x) => ({ label: titleOf('User', x.salesperson), target: x.target_value, value: get("SELECT IFNULL(SUM(value),0) v FROM t_booking WHERE salesperson=? AND status<>'Cancelled' AND substr(booking_date,1,7)=?", x.salesperson, month).v })); charts.push({ title: `Booking value against target, ${month}`, type: 'target', format: 'currency', data: rows }); }
+    table('Follow up now', 'Lead', [OPEN_LEAD, ['next_follow_up', '<', now()], ['next_follow_up', '!=', '']], 'next_follow_up asc', 'No overdue follow-ups');
+  } else if (module === 'Marketing') {
+    card('Active campaigns', 'Campaign', [['status', '=', 'Active']]); card('Spent', 'Campaign', [], { sum: 'spent' });
+    if (can('Lead')) { const n = agg('Lead', 'COUNT(*)', [['campaign', '!=', '']]); const sp = can('Campaign') ? agg('Campaign', 'SUM(spent)', []) : 0; card('Campaign leads', 'Lead', [['campaign', '!=', '']]); cards.push({ label: 'Cost per lead', value: n ? sp / n : 0, format: 'currency', slug: 'campaign', filters: [] }); card('Not contacted yet', 'Lead', [['campaign', '!=', ''], ['status', '=', 'New']], { bad: true }); }
+    chart('Leads by campaign', 'Lead', 'campaign', { filters: [['campaign', '!=', '']] }); chart('Enquiries by source', 'Lead', 'source'); chart('Qualified or later, by campaign', 'Lead', 'campaign', { filters: [['campaign', '!=', ''], ['status', 'in', ['Qualified', 'Site Visit', 'Negotiation', 'Won']]] }); chart('Spending by platform', 'Campaign', 'platform', { measure: 'spent' });
+    table('Active campaigns', 'Campaign', [['status', '=', 'Active']], 'end_date asc', 'No active campaigns'); table('Planned activity', 'Marketing Activity', [['status', 'in', ['Idea', 'In Progress', 'Scheduled']]], 'date asc', 'Nothing planned');
+  } else if (module === 'HR') {
+    const me = employeeOf(user); if (me) { const b = leaveBalance(me.id); cards.push({ label: 'My leave balance', value: b.left, format: 'number', suffix: ` of ${b.allotted} days`, slug: 'leave-application', filters: [['employee', '=', me.id]] }); }
+    card('Active employees', 'Employee', [['status', '=', 'Active']]); card('Present today', 'Attendance', [['date', '=', t], ['status', 'in', ['Present', 'Late', 'Half Day']]]); card('Late today', 'Attendance', [['date', '=', t], ['status', '=', 'Late']]); card('On leave today', 'Attendance', [['date', '=', t], ['status', '=', 'On Leave']]); card('Leave to approve', 'Leave Application', [['status', '=', 'Pending']]); card('Open positions', 'Job Opening', [['status', '=', 'Open']]);
+    chart('Employees by department', 'Employee', 'department', { filters: [['status', '=', 'Active']] }); chart('Attendance', 'Attendance', 'status'); chart('Applicants by stage', 'Job Applicant', 'status', { stages: true }); chart('Leave by type', 'Leave Application', 'leave_type', { filters: [['status', '=', 'Approved']] });
+    table('Leave waiting for approval', 'Leave Application', [['status', '=', 'Pending']], 'from_date asc', 'No requests are waiting'); table('Upcoming interviews', 'Interview', [['status', '=', 'Scheduled']], 'scheduled_at asc', 'No interviews scheduled'); table('Onboarding', 'Onboarding', [['status', '=', 'In Progress']], 'modified desc', 'No one is being onboarded');
+  } else if (module === 'Projects') {
+    card('Active projects', 'Project', [['status', 'in', ['Planning', 'Foundation', 'Structure', 'Finishing', 'Handover']]]); card('Average progress', 'Project', [], { avg: 'progress' }); card('Open tasks', 'Task', [OPEN_TASK]); card('Overdue tasks', 'Task', [OPEN_TASK, ['due_date', '<', t], ['due_date', '!=', '']], { bad: true }); card('Delayed milestones', 'Milestone', [['status', '=', 'Pending'], ['due_date', '<', t]], { bad: true }); card('Site reports to review', 'Site Report', [['status', '=', 'Submitted']]);
+    if (can('Project')) charts.push({ title: 'Progress by project', type: 'bar', format: 'percent', max: 100, data: getList('Project', user, { filters: scope('Project'), sort: 'progress desc', limit: 8 }).rows.map((p) => ({ label: p.project_name, value: p.progress || 0 })) });
+    chart('Tasks by status', 'Task', 'status', { stages: true }); chart('Open tasks by person', 'Task', 'assigned_to', { filters: [OPEN_TASK] });
+    table('Overdue tasks', 'Task', [OPEN_TASK, ['due_date', '<', t], ['due_date', '!=', '']], 'due_date asc', 'No overdue tasks'); table('Next milestones', 'Milestone', [['status', '=', 'Pending']], 'due_date asc', 'No pending milestones'); table('Site reports to review', 'Site Report', [['status', '=', 'Submitted']], 'date desc', 'All reports are reviewed');
+  } else if (module === 'Purchasing') {
+    card('Requests to approve', 'Material Request', [['status', '=', 'Pending Approval']]); card('Ready to purchase', 'Material Request', [['status', '=', 'Approved']]); card('Orders in progress', 'Purchase Order', [['status', 'in', ['Pending Approval', 'Approved', 'Ordered']]]); card('Late deliveries', 'Purchase Order', [['status', '=', 'Ordered'], ['expected_delivery', '<', t]], { bad: true }); card('Order value', 'Purchase Order', [['status', '!=', 'Cancelled']], { sum: 'grand_total' });
+    chart('Order value by vendor', 'Purchase Order', 'supplier', { measure: 'grand_total', filters: [['status', '!=', 'Cancelled']] }); chart('Order value by project', 'Purchase Order', 'project', { measure: 'grand_total', filters: [['status', '!=', 'Cancelled']] }); chart('Requests by status', 'Material Request', 'status', { stages: true });
+    table('Requests to approve', 'Material Request', [['status', '=', 'Pending Approval']], 'required_by asc', 'No requests are waiting'); table('Deliveries expected', 'Purchase Order', [['status', '=', 'Ordered']], 'expected_delivery asc', 'No deliveries expected');
+  } else if (module === 'AI') {
+    card('Conversations', 'Conversation'); card('With a person', 'Conversation', [['status', '=', 'Human']]); card('Turned into leads', 'Conversation', [['lead', '!=', '']]); card('Approved answers', 'Knowledge Article', [['approved', '=', 1]]);
+    chart('Conversations by channel', 'Conversation', 'channel'); chart('Handled by', 'Conversation', 'status', { stages: true }); table('Waiting for a person', 'Conversation', [['status', '=', 'Human']], 'modified desc', 'No one is waiting'); table('Test cases', 'AI Test Case', [], 'modified desc', 'No test cases yet');
+  } else if (module === 'Website') {
+    card('Projects on the website', 'Project', [['published', '=', 1]]); card('Published news', 'News Post', [['published', '=', 1]]); card('Website enquiries', 'Lead', [['source', '=', 'Website']]); card('Customer requests open', 'Support Request', [['status', '!=', 'Resolved']]);
+    table('Customer requests', 'Support Request', [['status', '!=', 'Resolved']], 'created desc', 'No open requests'); table('Latest news', 'News Post', [], 'date desc', 'No news yet');
+  } else if (module === 'Management') {
+    card('Active leads', 'Lead', [OPEN_LEAD]); card('Booking value', 'Booking', [['status', '!=', 'Cancelled']], { sum: 'value' }); card('Payments overdue', 'Payment', [['status', '=', 'Overdue']], { sum: 'amount', bad: true }); card('Average project progress', 'Project', [], { avg: 'progress' }); card('Overdue tasks', 'Task', [OPEN_TASK, ['due_date', '<', t], ['due_date', '!=', '']], { bad: true }); card('Employees present', 'Attendance', [['date', '=', t], ['status', 'in', ['Present', 'Late', 'Half Day']]]); card('Order value', 'Purchase Order', [['status', '!=', 'Cancelled']], { sum: 'grand_total' }); card('Late deliveries', 'Purchase Order', [['status', '=', 'Ordered'], ['expected_delivery', '<', t]], { bad: true });
+    chart('Leads by stage', 'Lead', 'status', { stages: true }); chart('Leads by business vertical', 'Lead', 'vertical');
+    if (can('Project')) charts.push({ title: 'Progress by project', type: 'bar', format: 'percent', max: 100, data: getList('Project', user, { filters: scope('Project'), sort: 'progress desc', limit: 8 }).rows.map((p) => ({ label: p.project_name, value: p.progress || 0 })) });
+    chart('Order value by project', 'Purchase Order', 'project', { measure: 'grand_total', filters: [['status', '!=', 'Cancelled']] });
+    table('Purchase orders to approve', 'Purchase Order', [['status', '=', 'Pending Approval']], 'created asc', 'No orders are waiting'); table('Leave to approve', 'Leave Application', [['status', '=', 'Pending']], 'from_date asc', 'No requests are waiting'); table('Material requests to approve', 'Material Request', [['status', '=', 'Pending Approval']], 'required_by asc', 'No requests are waiting'); table('Overdue tasks', 'Task', [OPEN_TASK, ['due_date', '<', t], ['due_date', '!=', '']], 'due_date asc', 'No overdue tasks');
+  } else throw new AppError(404, 'Unknown module');
+  return { cards, charts: charts.filter((c) => c.type === 'line' || c.data.some((d) => d.value || d.target)), lists };
+}
+
+function weekly(dt, user, filters) {
+  const t = today(); const start = addDays(t, -7 * 11 - ((new Date(`${t}T00:00:00Z`).getUTCDay() + 6) % 7));
+  const [w, p] = whereFor(dt, user, { filters: [...filters, ['created', '>=', start]] });
+  const by = Object.fromEntries(all(`SELECT substr(created,1,10) d, COUNT(*) n FROM ${byName[dt].table} WHERE ${w} GROUP BY d`, ...p).map((r) => [r.d, r.n]));
+  return Array.from({ length: 12 }, (_, i) => { const s = addDays(start, i * 7); let value = 0; for (let k = 0; k < 7; k++) value += by[addDays(s, k)] || 0; return { label: s, value }; });
+}
