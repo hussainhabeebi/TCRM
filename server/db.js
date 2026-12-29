@@ -16,6 +16,9 @@ CREATE TABLE IF NOT EXISTS _file_refs(file TEXT, doctype TEXT, docname TEXT, UNI
 CREATE TABLE IF NOT EXISTS _messages(id INTEGER PRIMARY KEY, conversation TEXT, sender TEXT, author TEXT, text TEXT, at TEXT, external_id TEXT UNIQUE);
 CREATE INDEX IF NOT EXISTS i_messages ON _messages(conversation);
 CREATE TABLE IF NOT EXISTS _erp_map(doctype TEXT, name TEXT, erp_name TEXT, PRIMARY KEY(doctype, name));
+CREATE TABLE IF NOT EXISTS _score_log(id INTEGER PRIMARY KEY, lead TEXT, at TEXT, score INTEGER, rating TEXT, stage TEXT);
+CREATE INDEX IF NOT EXISTS i_score_log ON _score_log(lead);
+CREATE TABLE IF NOT EXISTS _drafts(lead TEXT, date TEXT, text TEXT, PRIMARY KEY(lead, date));
 CREATE TABLE IF NOT EXISTS _ai_usage(id INTEGER PRIMARY KEY, at TEXT, user TEXT, feature TEXT, model TEXT, input_tokens INTEGER, output_tokens INTEGER);
 `);
 
@@ -40,6 +43,8 @@ export const DEFAULTS = {
   company: 'Talenmark Developers', phone: '', email: '', whatsapp: '', address: '',
   escalate_after_hours: 4, unprocessed_after_hours: 2, late_after: '09:30', first_follow_up_hours: 2,
   acknowledge_leads: 1, agent_name: 'Tara', agent_languages: 'English, Malayalam, Hindi',
+  auto_messages: 1, visit_start: '10:00', visit_end: '17:00', visit_minutes: 60, visits_per_slot: 2, agent_books_visits: 1,
+  guest_request_minutes: 30, maintenance_minutes: 60,
   agent_instructions: 'Be warm and brief. Ask one question at a time.',
 };
 export const settings = () => ({ ...DEFAULTS, ...Object.fromEntries(all('SELECT key, value FROM _settings').map((r) => [r.key, JSON.parse(r.value)])) });
@@ -52,3 +57,8 @@ export const clock = (d = new Date()) => new Intl.DateTimeFormat('en-GB', { time
 export const addDays = (date, n) => new Date(Date.parse(`${date}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 export const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
 export const hoursFromNow = (h) => new Date(Date.now() + h * 36e5).toISOString();
+/** The moment a local date and time happens, in the company's time zone. */
+export const atLocal = (date, time) => { const guess = Date.parse(`${date}T${time}:00Z`); const d = new Date(guess); return new Date(guess - (Date.parse(`${today(d)}T${clock(d)}:00Z`) - guess)).toISOString(); };
+export const when = (iso) => new Intl.DateTimeFormat('en-IN', { timeZone: TZ, weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
+export const day = (date) => new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(`${date}T00:00:00Z`));
+export const inr = (n) => (n >= 1e7 ? `₹${+(n / 1e7).toFixed(2)} crore` : n >= 1e5 ? `₹${+(n / 1e5).toFixed(2)} lakh` : `₹${Math.round(n || 0).toLocaleString('en-IN')}`);

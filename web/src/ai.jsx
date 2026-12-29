@@ -1,19 +1,19 @@
 import { useState } from 'react';
-import { Sparkles, Copy, TriangleAlert, CircleCheck, CircleX, Circle } from 'lucide-react';
-import { api, post, fail, toast, useApp, Pill } from './lib.jsx';
+import { Sparkles, TriangleAlert, CircleCheck, CircleX, Circle } from 'lucide-react';
+import { api, post, fail, useApp, Pill } from './lib.jsx'; import { Draft } from './panels.jsx';
 
 const ICON = { good: CircleCheck, warning: TriangleAlert, bad: CircleX, neutral: Circle };
-export function AiResult({ r }) {
+export function AiResult({ r, sendPath }) {
   return <div className="ai-result" aria-live="polite"><div className="ai-head"><strong>{r.headline}</strong>{r.score !== null && !r.headline.includes(String(r.score)) && <span className="score">{r.score}<small>/100</small></span>}{r.rating && <Pill v={r.rating} t={r.rating === 'Hot' ? 'red' : r.rating === 'Cold' ? 'gray' : undefined} />}</div><p>{r.summary}</p>
     {r.points.length > 0 && <ul className="points">{r.points.map((p, i) => { const I = ICON[p.tone] || Circle; return <li key={i} className={p.tone}><I size={15} aria-label={p.tone} /><span><b>{p.label}</b> {p.detail}</span></li>; })}</ul>}
-    {r.draft && <div className="draft"><pre>{r.draft}</pre><button className="btn sm" onClick={() => navigator.clipboard.writeText(r.draft).then(() => toast('Copied'), () => toast('Select the text to copy it', 'orange'))}><Copy size={13} />Copy</button></div>}
+    {r.draft && <Draft text={r.draft} phone={r.send} blocked={r.blocked} path={sendPath} />}
     {r.next_actions.length > 0 && <><h4>Suggested next steps</h4><ol>{r.next_actions.map((a, i) => <li key={i}>{a}</li>)}</ol></>}
     <small className="muted">{r.mode === 'ai' ? 'Written by AI from your records. Check it before acting.' : 'Calculated with built-in rules. Connect AI in Settings for deeper analysis.'}</small></div>;
 }
 export function AiPanel({ slug, id, actions, onDone }) {
   const [busy, setBusy] = useState(null); const [r, set] = useState(null);
   const run = async (key) => { setBusy(key); set(null); try { set(await post(`/doc/${slug}/${encodeURIComponent(id)}/ai/${key}`)); onDone?.(); } catch (e) { fail(e); } finally { setBusy(null); } };
-  return <section className="ai-panel"><header><Sparkles size={16} /><h3>AI assistant</h3></header><div className="row wrap">{actions.map((a) => <button key={a.key} className="btn" disabled={!!busy} onClick={() => run(a.key)}>{busy === a.key ? 'Working on it' : a.label}</button>)}</div>{r && <AiResult r={r} />}</section>;
+  return <section className="ai-panel"><header><Sparkles size={16} /><h3>AI assistant</h3></header><div className="row wrap">{actions.map((a) => <button key={a.key} className="btn" disabled={!!busy} onClick={() => run(a.key)}>{busy === a.key ? 'Working on it' : a.label}</button>)}</div>{r && <AiResult r={r} sendPath={r.send && `/doc/${slug}/${encodeURIComponent(id)}/send`} />}</section>;
 }
 export function Brief({ module }) {
   const [busy, setBusy] = useState(false); const [r, set] = useState(null); const { me } = useApp();

@@ -43,7 +43,7 @@ hooks.Lead = {
       if (doc.assigned_to) notify(doc.assigned_to, `New ${doc.vertical} lead: ${doc.lead_name}`, 'Lead', doc.id);
       else notify(usersWith('Sales Manager'), `Lead without an owner: ${doc.lead_name}`, 'Lead', doc.id, { tone: 'warning' });
       const s = settings();
-      if (s.acknowledge_leads && user.system && doc.phone && !doc.conversation) queueWhatsApp(doc.phone, 'Enquiry received', `Hello ${doc.lead_name}, thank you for contacting ${s.company}. ${doc.assigned_to ? `${name(doc.assigned_to)} from our team` : 'Our team'} will call you shortly.`);
+      if (s.acknowledge_leads && user.system && doc.phone && !doc.conversation) queueWhatsApp(doc.phone, 'Enquiry received', `Hello ${doc.lead_name}, thank you for contacting ${s.company}. ${doc.assigned_to ? `${name(doc.assigned_to)} from our team` : 'Our team'} will call you shortly.`, { purpose: 'Enquiry Received', params: { name: doc.lead_name }, language: doc.language });
       return;
     }
     if (doc.assigned_to && doc.assigned_to !== old.assigned_to) notify(doc.assigned_to, `${name(user.id)} handed you the lead ${doc.lead_name}`, 'Lead', doc.id);
@@ -200,7 +200,7 @@ hooks.Task = {
   remove(doc) { setImmediate(() => { try { tx(() => recalc(doc.project)); } catch { /* the project may have been deleted meanwhile */ } }); },
 };
 hooks.Milestone = { before(doc) { if (doc.status === 'Achieved') doc.achieved_on ||= today(); else doc.achieved_on = null; }, after(doc, old) { if (doc.status === 'Achieved' && old?.status !== 'Achieved') notify([raw('Project', doc.project).manager, ...usersWith('Management')], `Milestone achieved: ${doc.title}`, 'Milestone', doc.id, { tone: 'success' }); } };
-const managersOf = (projectId) => { const m = projectId && raw('Project', projectId)?.manager; return m ? [m] : usersWith('Project Manager'); };
+export const managersOf = (projectId) => { const m = projectId && raw('Project', projectId)?.manager; return m ? [m] : usersWith('Project Manager'); };
 hooks['Site Report'] = {
   before(doc) { if (doc.materials.length && !doc.materials_by) bad('Say when the material is needed', 'materials_by'); },
   moved(doc, action, user, reason) {
@@ -255,6 +255,7 @@ hooks.User = {
 };
 
 /** Reminders and escalations. Safe to run as often as you like: each alert fires once per day. */
+export const ticks = []; // other modules add their own checks here
 export function tick(at = new Date()) {
   const t = at.toISOString(); const d = today(at); const s = settings(); const before = (h) => new Date(at - h * 36e5).toISOString(); const key = (k) => `${k}:${d}`;
   tx(() => {
@@ -274,5 +275,6 @@ export function tick(at = new Date()) {
     for (const p of find('Purchase Order', "status='Pending Approval' AND modified<?", before(24))) notify(usersWith('Management'), `Still waiting for approval: ${p.id}`, 'Purchase Order', p.id, { tone: 'warning', dedupe: key(`po:${p.id}`) });
     for (const p of find('Purchase Order', "status='Ordered' AND expected_delivery<=?", addDays(d, 1))) { const late = p.expected_delivery < d; notify(late ? [...usersWith('Purchase Manager'), ...managersOf(p.project)] : usersWith('Purchase Manager'), `${late ? 'Delivery delayed' : 'Delivery due'}: ${p.id} from ${titleOf('Supplier', p.supplier)}`, 'Purchase Order', p.id, { tone: late ? 'danger' : 'info', dedupe: key(`del:${p.id}`) }); }
     for (const p of find('Payment', "status IN ('Due','Partly Paid') AND due_date<?", d)) { update('Payment', p.id, { status: 'Overdue' }, SYSTEM); notify(usersWith('Sales Manager'), `Payment overdue: ${titleOf('Customer', p.customer)}`, 'Payment', p.id, { tone: 'danger', dedupe: `pay:${p.id}` }); }
+    for (const f of ticks) f({ at, t, d, key, before });
   });
 }

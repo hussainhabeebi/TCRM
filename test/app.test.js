@@ -3,14 +3,14 @@ import { seen, reply, fakeUrl, fake } from './setup.js';
 await import('../server/seed.js');
 const { app } = await import('../server/app.js'); const { all, get, today, addDays, run } = await import('../server/db.js'); const { tick } = await import('../server/automation.js'); const { insert, SYSTEM, raw } = await import('../server/engine.js');
 let base, srv; const jar = {};
-before(async () => { srv = app.listen(0); await new Promise((r) => srv.on('listening', r)); base = `http://127.0.0.1:${srv.address().port}`; for (const u of ['admin', 'management', 'sales.manager', 'arjun', 'meera', 'marketing', 'hr', 'projects', 'site', 'purchase', 'customer']) { const r = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: `${u}@demo.example`, password: 'talenmark-demo' }) }); assert.equal(r.status, 200, u); jar[u] = r.headers.get('set-cookie').split(';')[0]; } });
+before(async () => { srv = app.listen(0); await new Promise((r) => srv.on('listening', r)); base = `http://127.0.0.1:${srv.address().port}`; for (const u of ['admin', 'management', 'sales.manager', 'arjun', 'meera', 'marketing', 'hr', 'projects', 'site', 'purchase', 'resort', 'frontdesk', 'customer']) { const r = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: `${u}@demo.example`, password: 'talenmark-demo' }) }); assert.equal(r.status, 200, u); jar[u] = r.headers.get('set-cookie').split(';')[0]; } });
 after(() => { srv.close(); fake.close(); });
 async function call(user, method, path, body, headers = {}) { const r = await fetch(`${base}/api${path}`, { method, headers: { 'Content-Type': 'application/json', ...(user ? { Cookie: jar[user] } : {}), ...headers }, body: body && JSON.stringify(body) }); const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; } return { s: r.status, b: j }; }
 const ok = async (...a) => { const r = await call(...a); assert.equal(r.s, 200, `${a.slice(0, 3).join(' ')} → ${JSON.stringify(r.b)}`); return r.b; };
 const no = async (status, ...a) => { const r = await call(...a); assert.equal(r.s, status, `${a.slice(0, 3).join(' ')} → ${r.s} ${JSON.stringify(r.b).slice(0, 200)}`); return r.b; };
 
 test('every module dashboard, briefing and list opens for every role', async () => {
-  for (const u of ['admin', 'management', 'sales.manager', 'arjun', 'marketing', 'hr', 'projects', 'site', 'purchase']) {
+  for (const u of ['admin', 'management', 'sales.manager', 'arjun', 'marketing', 'hr', 'projects', 'site', 'purchase', 'resort', 'frontdesk']) {
     const m = await ok(u, 'GET', '/meta');
     for (const mod of [...m.modules.map((x) => x.name).filter((x) => x !== 'Setup'), 'Management']) { await ok(u, 'GET', `/dashboard/${mod}?from=2026-01-01&vertical=Real%20Estate`); if (mod !== 'Website') await ok(u, 'GET', `/dashboard/${mod}/brief`); }
     for (const d of Object.values(m.doctypes)) { const l = await ok(u, 'GET', `/doc/${d.slug}?q=a`); const f = await ok(u, 'GET', `/doc/${d.slug}`); if (f.rows[0]) await ok(u, 'GET', `/doc/${d.slug}/${encodeURIComponent(f.rows[0].id)}`); for (const g of d.groupBy || []) await ok(u, 'GET', `/report/${d.slug}?group=${g}`); await ok(u, 'GET', `/export/${d.slug}`); assert.ok(l.rows); }
