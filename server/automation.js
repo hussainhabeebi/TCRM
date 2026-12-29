@@ -65,7 +65,7 @@ function convertLead(lead, user) {
 export function handToProjects(leadId, user) {
   const lead = raw('Lead', leadId);
   if (lead.status !== 'Won') bad('Mark the lead as Won before handing it to the project team');
-  if (get('SELECT 1 ok FROM t_project WHERE customer=? AND description LIKE ?', lead.customer, `%${lead.id}%`)) bad('This lead already has a project');
+  if (get('SELECT 1 ok FROM t_project WHERE customer=? AND instr(description, ?) > 0', lead.customer, lead.id)) bad('This lead already has a project');
   const p = insert('Project', { project_name: `${lead.lead_name} - ${lead.vertical}`, category: lead.vertical, customer: lead.customer, location: lead.location, budget: lead.budget, start_date: today(), description: `Requirement from ${lead.id}:\n${lead.requirement || 'Not recorded'}`, owner: user.id }, SYSTEM);
   notify(usersWith('Project Manager'), `New project from Sales: ${p.project_name}`, 'Project', p.id);
   log('Lead', leadId, 'workflow', `handed to projects as ${p.id}`, user);

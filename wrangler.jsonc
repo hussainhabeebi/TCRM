@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "talenmark-one",
+  "main": "cloudflare/worker.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "alias": { "./store.js": "./cloudflare/store.js" },
+  "assets": { "directory": "web/dist", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*"] },
+  "durable_objects": { "bindings": [{ "name": "TALENMARK", "class_name": "Talenmark" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Talenmark"] }],
+  "vars": { "APP_TZ": "Asia/Kolkata", "TRUST_PROXY": "1" },
+  "observability": { "enabled": true }
+}

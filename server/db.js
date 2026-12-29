@@ -1,16 +1,9 @@
-import { DatabaseSync } from 'node:sqlite';
-import fs from 'node:fs';
-import path from 'node:path';
+import { all, columns, exec, get, run, transaction } from './store.js';
 import { DOCTYPES } from './meta.js';
-
-export const DATA_DIR = path.resolve(process.env.DATA_DIR || 'data');
-fs.mkdirSync(path.join(DATA_DIR, 'files'), { recursive: true });
-export const db = new DatabaseSync(process.env.DB_PATH || path.join(DATA_DIR, 'talenmark.db'));
-db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;');
 
 const SQL_TYPE = { Int: 'INTEGER', Check: 'INTEGER', Float: 'REAL', Currency: 'REAL', Percent: 'REAL' };
 
-db.exec(`
+exec(`
 CREATE TABLE IF NOT EXISTS _auth(user TEXT PRIMARY KEY, hash TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS _sessions(token TEXT PRIMARY KEY, user TEXT NOT NULL, expires TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS _counters(key TEXT PRIMARY KEY, value INTEGER NOT NULL);
@@ -28,23 +21,19 @@ CREATE TABLE IF NOT EXISTS _ai_usage(id INTEGER PRIMARY KEY, at TEXT, user TEXT,
 
 // Create tables from metadata, and add columns when a definition gains a field.
 for (const d of DOCTYPES) {
-  db.exec(`CREATE TABLE IF NOT EXISTS ${d.table}(id TEXT PRIMARY KEY, owner TEXT, created TEXT, modified TEXT, modified_by TEXT)`);
-  const have = new Set(db.prepare(`PRAGMA table_info(${d.table})`).all().map((c) => c.name));
-  for (const fl of d.data) if (!have.has(fl.name)) db.exec(`ALTER TABLE ${d.table} ADD COLUMN "${fl.name}" ${SQL_TYPE[fl.type] || 'TEXT'}`);
+  exec(`CREATE TABLE IF NOT EXISTS ${d.table}(id TEXT PRIMARY KEY, owner TEXT, created TEXT, modified TEXT, modified_by TEXT)`);
+  const have = new Set(columns(d.table));
+  for (const fl of d.data) if (!have.has(fl.name)) exec(`ALTER TABLE ${d.table} ADD COLUMN "${fl.name}" ${SQL_TYPE[fl.type] || 'TEXT'}`);
 }
-db.exec('CREATE UNIQUE INDEX IF NOT EXISTS u_att ON t_attendance(employee, date)');
+exec('CREATE UNIQUE INDEX IF NOT EXISTS u_att ON t_attendance(employee, date)');
 
-const cache = new Map();
-const prep = (sql) => { let s = cache.get(sql); if (!s) cache.set(sql, (s = db.prepare(sql))); return s; };
-export const all = (sql, ...p) => prep(sql).all(...p);
-export const get = (sql, ...p) => prep(sql).get(...p);
-export const run = (sql, ...p) => prep(sql).run(...p);
-
+export { all, get, run };
+/** Text search without LIKE, whose patterns Cloudflare limits to 50 bytes. Bind the plain text. */
+export const contains = (column) => `instr(lower(${column}), lower(?)) > 0`;
 let depth = 0;
 export function tx(fn) {
   if (depth) return fn();
-  db.exec('BEGIN IMMEDIATE'); depth++;
-  try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } finally { depth--; }
+  depth++; try { return transaction(fn); } finally { depth--; }
 }
 
 export const DEFAULTS = {

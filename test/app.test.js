@@ -102,3 +102,9 @@ test('ERPNext: push, dependency retry, failure, pull without echo', async () => 
   run("DELETE FROM t_erpnext_sync_log WHERE status='Pending'"); reply.erpFail = true; insert('Department', { title: 'Zed' }, SYSTEM); await pushPending(); assert.equal(get("SELECT status FROM t_erpnext_sync_log WHERE doctype='Department'").status, 'Failed'); reply.erpFail = false;
   const r = await pull(); assert.equal(r.Supplier, 1); assert.equal(get("SELECT gstin FROM t_supplier WHERE supplier_name='From ERPNext'").gstin, 'GST1'); assert.equal(get("SELECT COUNT(*) n FROM t_erpnext_sync_log WHERE status='Pending'").n, 0); delete process.env.ERPNEXT_URL;
 });
+
+test('search works with long and non-Latin text, and never binds a LIKE pattern (Cloudflare limits them to 50 bytes)', async () => {
+  const { getList, raw } = await import('../server/engine.js'); const fs = await import('node:fs'); const admin = raw('User', 'admin@demo.example');
+  assert.equal(getList('Lead', admin, { q: 'പാം ഗ്രോവ് '.repeat(20) }).total, 0); assert.equal(getList('Project', admin, { q: 'pALM gro' }).total, 1); assert.equal(getList('Lead', admin, { q: '%' }).total, 0);
+  for (const f of fs.readdirSync('server')) assert.doesNotMatch(fs.readFileSync(`server/${f}`, 'utf8'), /LIKE \?/, f);
+});

@@ -5,7 +5,7 @@ import { setPassword } from './auth.js';
 import { selectQuotation, tick, leaveDays } from './automation.js';
 import { addMessage } from './ai.js';
 
-if (process.env.NODE_ENV === 'production') { console.error('Demo data is not allowed in production.'); process.exit(1); }
+if (process.env.NODE_ENV === 'production' && !process.env.DEMO_PASSWORD) { console.error('Demo data is not allowed in production.'); process.exit(1); }
 if (get('SELECT 1 ok FROM t_user LIMIT 1')) { console.error('This database already has users. Delete the data folder first if you want fresh demo data.'); process.exit(1); }
 const PW = process.env.DEMO_PASSWORD || 'talenmark-demo'; const T = today(); const d = (n) => addDays(T, n); const at = (n, h = 10) => `${d(n)}T${String(h).padStart(2, '0')}:00:00.000Z`;
 const add = (dt, o, u = SYSTEM) => insert(dt, o, u).id;
@@ -91,4 +91,4 @@ tx(() => {
   run("UPDATE t_project SET created=?", at(-100)); run('DELETE FROM _notifications');
 });
 tick();
-console.log(`Demo data is ready. Sign in at /login with password "${PW}":\n  admin@demo.example, management@demo.example, sales.manager@demo.example, arjun@demo.example,\n  marketing@demo.example, hr@demo.example, projects@demo.example, site@demo.example, purchase@demo.example\n  Customer app: customer@demo.example`);
+console.log(`Demo data is ready. Sign in at /login with ${process.env.DEMO_PASSWORD ? 'your DEMO_PASSWORD' : `password "${PW}"`}:\n  admin@demo.example, management@demo.example, sales.manager@demo.example, arjun@demo.example,\n  marketing@demo.example, hr@demo.example, projects@demo.example, site@demo.example, purchase@demo.example\n  Customer app: customer@demo.example`);

@@ -2,7 +2,8 @@ import express from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { all, get, run, tx, DATA_DIR, DEFAULTS, now, saveSetting, settings, today, addDays } from './db.js';
+import { all, contains, get, run, tx, DEFAULTS, now, saveSetting, settings, today, addDays } from './db.js';
+import { readFile, saveFile } from './store.js';
 import { AppError, SYSTEM, access, actionsFor, def, employeeOf, find, getDoc, getList, has, insert, isDesk, isLocked, log, raw, remove, report, titleOf, titlesFor, transition, update } from './engine.js';
 import { DOCTYPES, MODULES, VERTICALS, byName, bySlug } from './meta.js';
 import { handToProjects, leaveBalance, notify, punch, selectQuotation, usersWith } from './automation.js';
@@ -103,7 +104,7 @@ const INLINE = { 'image/png': 1, 'image/jpeg': 1, 'image/webp': 1, 'image/gif': 
 api.get('/files/:id', (req, res) => {
   const f = get('SELECT * FROM _files WHERE id=?', req.params.id); if (!f || !canSeeFile(req.user, f.id)) return res.status(404).json({ error: 'File not found' });
   const name = encodeURIComponent(f.name); res.set({ 'Content-Type': INLINE[f.mime] ? f.mime : 'application/octet-stream', 'Content-Disposition': `${INLINE[f.mime] && !req.query.download ? 'inline' : 'attachment'}; filename*=UTF-8''${name}`, 'Cache-Control': 'private, max-age=300' });
-  fs.createReadStream(path.join(DATA_DIR, 'files', f.id)).on('error', () => res.destroy()).pipe(res);
+  res.end(readFile(f.id));
 });
 
 api.use((req, res, next) => (req.user ? next() : res.status(401).json({ error: 'Sign in to continue' })));
@@ -111,7 +112,7 @@ api.post('/files', express.raw({ type: '*/*', limit: '15mb' }), wrap((req) => {
   if (!isDesk(req.user)) throw new AppError(403, 'Only staff can upload files');
   if (!Buffer.isBuffer(req.body) || !req.body.length) bad('The file is empty'); limit(`file:${req.user.id}`, 100, 600);
   const f = { id: crypto.randomUUID(), name: String(req.query.name || 'file').replace(/[\\/\r\n"]/g, '_').slice(0, 150), mime: String(req.headers['content-type']).split(';')[0], size: req.body.length };
-  fs.writeFileSync(path.join(DATA_DIR, 'files', f.id), req.body); run('INSERT INTO _files VALUES(?,?,?,?,?,?)', f.id, f.name, f.mime, f.size, req.user.id, now()); return f;
+  saveFile(f.id, req.body); run('INSERT INTO _files VALUES(?,?,?,?,?,?)', f.id, f.name, f.mime, f.size, req.user.id, now()); return f;
 }));
 api.get('/me', wrap((req) => { const u = req.user; const e = employeeOf(u); const a = e && get('SELECT check_in, check_out FROM t_attendance WHERE employee=? AND date=?', e.id, today()); return { id: u.id, full_name: u.full_name, roles: u.roles, desk: isDesk(u), employee: e && { id: e.id, name: e.employee_name, today: a || null }, ai: aiReady(), company: settings().company }; }));
 api.post('/me/password', wrap((req) => { limit(`pw:${req.user.id}`, 10, 600); if (!verify(req.user.id, req.body.current)) bad('Your current password is not correct', 'current'); setPassword(req.user.id, req.body.password); const t = cookie(req, 'sid'); run('DELETE FROM _sessions WHERE user=? AND token<>?', req.user.id, crypto.createHash('sha256').update(t).digest('hex')); }));
@@ -138,7 +139,7 @@ api.get('/dashboard/:module', wrap((req) => dashboard(req.params.module, req.use
 api.get('/dashboard/:module/brief', wrap((req) => { limit(`ai:${req.user.id}`, 60, 600); return brief(req.params.module, req.user); }));
 api.post('/ask', wrap((req) => { limit(`ai:${req.user.id}`, 60, 600); return askAnything(req.body.question, req.body.history, req.user); }));
 api.get('/search', wrap((req) => { const q = String(req.query.q || '').trim(); if (q.length < 2) return []; const out = []; for (const d of DOCTYPES) { if (!access(req.user, d.name).r) continue; for (const r of getList(d.name, req.user, { q, limit: 4 }).rows) out.push({ doctype: d.name, slug: d.slug, id: r.id, title: titleOf(d.name, r.id) }); if (out.length > 24) break; } return out; }));
-api.get('/link/:slug', wrap((req) => { const d = def(dt(req)); if (!d.linkable && !access(req.user, d.name).r) throw new AppError(403, "You can't search these records"); const q = `%${req.query.q || ''}%`; const extra = req.query.project && d.data.some((x) => x.name === 'project') ? 'AND project=?' : ''; const guard = d.linkable ? '' : null; if (guard === null) return getList(d.name, req.user, { q: req.query.q, limit: 15 }).rows.map((r) => ({ id: r.id, title: titleOf(d.name, r.id) })); return all(`SELECT id FROM ${d.table} WHERE (id LIKE ? OR "${d.title}" LIKE ?) ${d.name === 'User' ? "AND enabled=1 AND roles NOT LIKE '%\"Customer\"%'" : ''} ${extra} ORDER BY "${d.title}" LIMIT 15`, ...[q, q, ...(extra ? [String(req.query.project)] : [])]).map((r) => ({ id: r.id, title: titleOf(d.name, r.id) })); }));
+api.get('/link/:slug', wrap((req) => { const d = def(dt(req)); if (!d.linkable && !access(req.user, d.name).r) throw new AppError(403, "You can't search these records"); const q = String(req.query.q || ''); const extra = req.query.project && d.data.some((x) => x.name === 'project') ? 'AND project=?' : ''; const guard = d.linkable ? '' : null; if (guard === null) return getList(d.name, req.user, { q: req.query.q, limit: 15 }).rows.map((r) => ({ id: r.id, title: titleOf(d.name, r.id) })); return all(`SELECT id FROM ${d.table} WHERE (${contains('id')} OR ${contains(`"${d.title}"`)}) ${d.name === 'User' ? "AND enabled=1 AND roles NOT LIKE '%\"Customer\"%'" : ''} ${extra} ORDER BY "${d.title}" LIMIT 15`, ...[q, q, ...(extra ? [String(req.query.project)] : [])]).map((r) => ({ id: r.id, title: titleOf(d.name, r.id) })); }));
 
 api.get('/notifications', wrap((req) => ({ unread: get('SELECT COUNT(*) n FROM _notifications WHERE user=? AND read=0', req.user.id).n, items: all('SELECT * FROM _notifications WHERE user=? ORDER BY id DESC LIMIT 40', req.user.id).map((n) => ({ ...n, slug: byName[n.doctype]?.slug })) })));
 api.post('/notifications/read', wrap((req) => { req.body.id ? run('UPDATE _notifications SET read=1 WHERE user=? AND id=?', req.user.id, Number(req.body.id)) : run('UPDATE _notifications SET read=1 WHERE user=?', req.user.id); }));
@@ -150,7 +151,7 @@ const full = (name, id, user) => {
   for (const f of d.data) { if (f.type === 'Attach') addFile(doc[f.name]); if (f.type === 'Table') for (const c of f.fields) if (c.type === 'Attach') doc[f.name].forEach((l) => addFile(l[c.name])); }
   const links = DOCTYPES.filter((o) => access(user, o.name).r).flatMap((o) => o.data.filter((f) => f.type === 'Link' && f.options === name).map((f) => ({ doctype: o.name, slug: o.slug, field: f.name, label: f.label, count: getList(o.name, user, { filters: [[f.name, '=', id]], limit: 1 }).total, canCreate: !!access(user, o.name).c && !f.ro && !o.readonly }))).filter((l) => l.count || (l.canCreate && ['Follow Up', 'Quotation', 'Booking', 'Payment', 'Interview', 'Task', 'Milestone', 'Site Report', 'Material Request', 'Supplier Quotation', 'Shared Document', 'Project Update', 'Marketing Activity', 'Unit'].includes(l.doctype)));
   const buttons = [];
-  if (name === 'Lead' && doc.status === 'Won' && access(user, name).w && !get('SELECT 1 ok FROM t_project WHERE customer=? AND description LIKE ?', doc.customer, `%${doc.id}%`)) buttons.push({ key: 'to_project', label: 'Hand to project team' });
+  if (name === 'Lead' && doc.status === 'Won' && access(user, name).w && !get('SELECT 1 ok FROM t_project WHERE customer=? AND instr(description, ?) > 0', doc.customer, doc.id)) buttons.push({ key: 'to_project', label: 'Hand to project team' });
   if (name === 'Supplier Quotation' && has(user, 'Purchase Manager') && raw('Material Request', doc.material_request).status === 'Approved') buttons.push({ key: 'select', label: 'Select and create order' });
   if (name === 'AI Test Case') buttons.push({ key: 'run_test', label: 'Run test' });
   return { doc, titles: titlesFor(d, [doc]), files, links, buttons, actions: actionsFor(name, doc, user), locked: isLocked(d, doc), can: { w: !!a.w && !d.readonly, d: !!a.d && !d.readonly && name !== 'User' }, balance: name === 'Employee' ? leaveBalance(id) : undefined, activity: all('SELECT * FROM _activity WHERE doctype=? AND docname=? ORDER BY id DESC LIMIT 60', name, id).map((x) => ({ ...x, user_name: x.user === 'system' ? 'System' : titleOf('User', x.user) })) };
@@ -192,9 +193,12 @@ api.post('/admin/erpnext/:action', wrap(async (req) => { if (!erpReady()) bad('A
 api.use((req, res) => res.status(404).json({ error: 'Not found' }));
 app.use('/api', api);
 
-const dist = path.resolve(import.meta.dirname, '../web/dist');
-app.use(express.static(dist, { index: false, setHeaders: (res, p) => { if (p.includes(`${path.sep}assets${path.sep}`)) res.set('Cache-Control', 'public, max-age=31536000, immutable'); } }));
-app.get(/.*/, (req, res) => (fs.existsSync(path.join(dist, 'index.html')) ? res.sendFile(path.join(dist, 'index.html')) : res.status(503).type('text').send('Run "npm run build" first')));
+// On Cloudflare the static pages are served before a request reaches this app.
+if (import.meta.dirname) {
+  const dist = path.resolve(import.meta.dirname, '../web/dist');
+  app.use(express.static(dist, { index: false, setHeaders: (res, p) => { if (p.includes(`${path.sep}assets${path.sep}`)) res.set('Cache-Control', 'public, max-age=31536000, immutable'); } }));
+  app.get(/.*/, (req, res) => (fs.existsSync(path.join(dist, 'index.html')) ? res.sendFile(path.join(dist, 'index.html')) : res.status(503).type('text').send('Run "npm run build" first')));
+}
 
 app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
   if (res.headersSent) return res.destroy();

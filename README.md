@@ -25,6 +25,26 @@ While developing, run `npm run dev` (server) and `npm run dev:web` (interface wi
 
 Demo accounts all use the password `talenmark-demo`: `admin`, `management`, `sales.manager`, `arjun`, `meera`, `marketing`, `hr`, `projects`, `site`, `purchase` and `customer`, each `@demo.example`. Never seed a public server.
 
+## Deploy to Cloudflare
+
+Needs Node.js 22.19 or later on your computer. Static pages run on Workers, and the app and its data (uploads included) run in one Durable Object with its own SQLite database. Settings are in `wrangler.jsonc`.
+
+```bash
+npm install
+npx wrangler login
+npm run deploy
+npx wrangler secret put ADMIN_EMAIL
+npx wrangler secret put ADMIN_PASSWORD
+```
+
+Sign in at `https://talenmark-one.<your-subdomain>.workers.dev/login`, then remove both admin secrets with `npx wrangler secret delete`. Add the connection values below the same way, with `npx wrangler secret put NAME`. Later updates only need `npm run deploy`; data is kept.
+
+For a demo instead, use the secret `DEMO_PASSWORD` (at least 10 characters) in place of the admin secrets, and deploy with `npm run deploy -- --var DEMO_DATA:1`. Demo data loads only into an empty database, so use a different `name` in `wrangler.jsonc` for the demo.
+
+`npm run cf:dev` runs the Cloudflare version locally.
+
+Never rename or delete the `Talenmark` class or its migration in `wrangler.jsonc`, and don't delete the Worker: the data goes with it.
+
 ## Modules
 
 | Module | Covers | AI |
@@ -41,7 +61,7 @@ AI advises and people decide: it never approves, rejects or sends a draft by its
 
 ## Connections
 
-Set these in `.env` and restart. Setup > Settings shows what is connected and what is missing.
+Set these in `.env` and restart (on Cloudflare, as secrets). Setup > Settings shows what is connected and what is missing.
 
 - **AI:** `ANTHROPIC_API_KEY` and `AI_MODEL`. Without both, AI screens use built-in rules and say so.
 - **ERPNext:** `ERPNEXT_URL`, `ERPNEXT_API_KEY`, `ERPNEXT_API_SECRET`. Customers, suppliers and items sync both ways; the other mapped records are sent to ERPNext. Try it on a test site first, since custom mandatory fields can cause rejections (see the sync log).
@@ -49,11 +69,11 @@ Set these in `.env` and restart. Setup > Settings shows what is connected and wh
 
 ## Limits
 
-- Data is in one SQLite file under `DATA_DIR`, using Node's built-in SQLite, which is still marked experimental. Run one server process, and back up the whole folder including `files/`.
-- Serve it over HTTPS behind a reverse proxy and set `TRUST_PROXY`.
+- On your own server, data is in one SQLite file under `DATA_DIR`, using Node's built-in SQLite, which is still marked experimental. Run one server process, and back up the whole folder including `files/`.
+- On your own server, serve it over HTTPS behind a reverse proxy and set `TRUST_PROXY`.
 - HR does not include payroll, and payments are recorded here, not collected online.
 - The customer app is a web app, not an App Store or Play Store listing.
 
 ## Code
 
-`server/meta.js` defines every record type, field and permission; the database, API, lists and forms follow from it. Rules between departments are in `server/automation.js`, AI in `server/ai.js`, ERPNext in `server/erpnext.js`, and the interface in `web/src`.
+`server/meta.js` defines every record type, field and permission; the database, API, lists and forms follow from it. Rules between departments are in `server/automation.js`, AI in `server/ai.js`, ERPNext in `server/erpnext.js`, storage in `server/store.js` (`cloudflare/store.js` on Cloudflare), and the interface in `web/src`.

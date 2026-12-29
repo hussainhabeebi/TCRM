@@ -1,5 +1,5 @@
 // Generic document engine: permissions, validation, workflow, activity trail.
-import { all, get, run, tx, now, today } from './db.js';
+import { all, contains, get, run, tx, now, today } from './db.js';
 import { byName, DOCTYPES } from './meta.js';
 
 export class AppError extends Error { constructor(status, message, field) { super(message); this.status = status; this.field = field; } }
@@ -82,7 +82,7 @@ export function whereFor(dt, user, { filters = [], q } = {}) {
     const fl = d.data.find((x) => x.name === field);
     if ((!fl && !STD.includes(field)) || fl?.secret) fail(400, `Unknown field ${field}`);
     const datetime = fl?.type === 'Datetime' || ['created', 'modified'].includes(field);
-    if (op === 'like') { w.push(`"${field}" LIKE ?`); p.push(`%${value}%`); }
+    if (op === 'like') { w.push(contains(`"${field}"`)); p.push(String(value)); }
     else if (op === 'in' && Array.isArray(value)) { w.push(`"${field}" IN (${value.map(() => '?').join(',') || 'NULL'})`); p.push(...value.map(String)); }
     else if (op === 'empty') w.push(`("${field}" IS NULL OR "${field}"='')`);
     else if (OPS[op]) { w.push(datetime && String(value).length === 10 ? `substr("${field}",1,10) ${OPS[op]} ?` : `IFNULL("${field}",'') ${OPS[op]} ?`); p.push(['Int', 'Check', 'Float', 'Currency', 'Percent'].includes(fl?.type) ? Number(value) : String(value)); }
@@ -90,9 +90,9 @@ export function whereFor(dt, user, { filters = [], q } = {}) {
   }
   if (q) {
     const cols = ['id', ...d.data.filter((x) => ['Data', 'Phone', 'Email', 'Tags'].includes(x.type) && !x.secret && !x.hidden).map((x) => x.name)];
-    const parts = cols.map((c) => `"${c}" LIKE ?`); const like = `%${q}%`; p.push(...cols.map(() => like));
+    const parts = cols.map((c) => contains(`"${c}"`)); const text = String(q); p.push(...cols.map(() => text));
     const tl = d.data.find((x) => x.name === d.title && x.type === 'Link');
-    if (tl) { const td = def(tl.options); parts.push(`"${tl.name}" IN (SELECT id FROM ${td.table} WHERE "${td.title}" LIKE ?)`); p.push(like); }
+    if (tl) { const td = def(tl.options); parts.push(`"${tl.name}" IN (SELECT id FROM ${td.table} WHERE ${contains(`"${td.title}"`)})`); p.push(text); }
     w.push(`(${parts.join(' OR ')})`);
   }
   return [w.join(' AND '), p];
