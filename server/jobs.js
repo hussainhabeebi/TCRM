@@ -5,6 +5,7 @@ import { setPassword } from './auth.js';
 import { tick } from './automation.js';
 import { deliver } from './messaging.js';
 import { scanPromises } from './property.js';
+import { checkPhotos, morning } from './pm.js';
 import { pull, pushPending, erpReady } from './erpnext.js';
 
 const safely = async (name, fn) => { try { await fn(); } catch (e) { console.error(`${name} failed:`, e.message); } };
@@ -27,5 +28,8 @@ export async function demo() { if (empty()) await import('./seed.js'); }
 export const reminders = () => safely('Reminders', tick);
 export const outbox = async () => { await safely('Message delivery', deliver); await safely('ERPNext push', pushPending); };
 export const erpPull = () => (erpReady() ? safely('ERPNext pull', pull) : undefined);
+let thinking = false;
+/** Slow work that asks the AI. Only one round runs at a time. */
+export async function think() { if (thinking) return; thinking = true; try { await safely('Promise check', scanPromises); await safely('Photo check', checkPhotos); await safely('Morning plan', morning); } finally { thinking = false; } }
 let pulled = 0;
-export async function minute() { await reminders(); await safely('Promise check', scanPromises); await outbox(); if (Date.now() - pulled > 15 * 60_000) { pulled = Date.now(); await erpPull(); } }
+export async function minute() { await reminders(); await outbox(); await think(); if (Date.now() - pulled > 15 * 60_000) { pulled = Date.now(); await erpPull(); } }

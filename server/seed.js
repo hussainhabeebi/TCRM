@@ -6,6 +6,7 @@ import { selectQuotation, tick, leaveDays } from './automation.js';
 import { addMessage } from './ai.js';
 import { openSlots } from './property.js';
 import { draftProposal } from './hospitality.js';
+import { buildDemo } from './demo-build.js';
 
 if (process.env.NODE_ENV === 'production' && !process.env.DEMO_PASSWORD) { console.error('Demo data is not allowed in production.'); process.exit(1); }
 if (get('SELECT 1 ok FROM t_user LIMIT 1')) { console.error('This database already has users. Delete the data folder first if you want fresh demo data.'); process.exit(1); }
@@ -128,6 +129,7 @@ tx(() => {
   add('Message Template', { template_name: 'visit_reminder', purpose: 'Visit Reminder', language: 'English', language_code: 'en', variables: 'name, project, date', body: 'Hello {{1}}, a reminder of your visit to {{2}} on {{3}}. Reply here if you need another time.', approved: 0 });
   // One chat that the AI handled from first message to booked visit
   const web = add('Conversation', { visitor_name: raw('Lead', palmLeads[1].id).lead_name, channel: 'Website', status: 'AI', lead: palmLeads[1].id, collected: { project: 'Palm Grove Residences' } }); [['customer', 'Can I visit Palm Grove this week?'], ['ai', 'You are welcome to visit Palm Grove Residences. Which time suits you?'], ['customer', '1'], ['ai', 'Your visit is booked. Our team will meet you there.']].forEach(([s, t]) => addMessage(web, s, t));
+  buildDemo({ P, U, I, S, cust, as });
   proposal = ev;
   run("UPDATE t_project SET created=?", at(-100)); run('DELETE FROM _notifications');
 });

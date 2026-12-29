@@ -1,10 +1,11 @@
 // Extra buttons on records. Each says when it shows and what it does.
 import { z } from 'zod';
-import { today } from './db.js';
-import { AppError, access, find, getDoc, titleOf, update } from './engine.js';
+import { addDays, today } from './db.js';
+import { AppError, access, find, getDoc, insert, raw, titleOf, update } from './engine.js';
 import { BASE, aiReady, ask } from './llm.js';
 import { draftProposal, propertyLead } from './hospitality.js';
 import { draftBuyerUpdate, findPromises, sendUpdate } from './property.js';
+import { releaseUnit } from './construction.js';
 import { contacted } from './today.js';
 import { deadlineIn } from './text.js';
 
@@ -28,6 +29,17 @@ export const ACTIONS = {
   'Stay.property_lead': { label: 'Interested in property', show: (d, u) => may(u, 'Stay') && !d.property_interest, run: (d, u) => { update('Stay', d.id, { property_interest: 1 }, u); return { message: `Property lead ${propertyLead(d, u)} is ready for the sales team` }; } },
   'Guest Request.start': { label: 'Start', show: (d, u) => may(u, 'Guest Request') && d.status === 'Open', run: (d, u) => { update('Guest Request', d.id, { status: 'In Progress', assigned_to: d.assigned_to || u.id }, u); return { message: 'Started' }; } },
   'Guest Request.done': { label: 'Mark done', show: (d, u) => may(u, 'Guest Request') && ['Open', 'In Progress'].includes(d.status), run: move('Guest Request', 'Done', 'Done') },
+  'Unit.release': { label: 'Release hold', show: (d, u) => d.status === 'Held' && !!access(u, 'Booking').c, run: (d, u) => releaseUnit(d.id, u) },
+  'Milestone.confirm': { label: 'Confirm this stage', show: (d, u) => may(u, 'Milestone') && d.status === 'Pending' && !!d.reported_on, run: (d, u) => { update('Milestone', d.id, { status: 'Achieved' }, u); const x = find('Stage Demand', "milestone=? AND status='Draft'", d.id)[0]; return { message: x ? `Stage confirmed. Payment requests for ${x.buyers.length} buyer${x.buyers.length > 1 ? 's' : ''} are ready for the sales manager` : 'Stage confirmed' }; } },
+  'Task.start': { label: 'Start', show: (d, u) => may(u, 'Task') && d.status === 'Open', run: move('Task', 'Working', 'Task started') },
+  'Task.done': { label: 'Mark as done', show: (d, u) => may(u, 'Task') && ['Working', 'Review'].includes(d.status), run: move('Task', 'Completed', 'Task completed') },
+  'Snag.good': { label: 'Repair is good', show: (d, u) => may(u, 'Snag') && d.status === 'Fixed', run: move('Snag', 'Closed', 'Defect closed') },
+  'Snag.again': { label: 'Not fixed yet', show: (d, u) => may(u, 'Snag') && d.status === 'Fixed', run: move('Snag', 'Assigned', 'Sent back to the contractor') },
+  'Work Order.bill': { label: 'Start a bill', show: (d, u) => d.status === 'Active' && !!access(u, 'RA Bill').c, run: (d, u) => ({ open: ['ra-bill', insert('RA Bill', { work_order: d.id }, u).id] }) },
+  'Material Request.order': {
+    label: 'Order from suggested vendor', show: (d, u) => d.status === 'Approved' && !!d.suggested_supplier && !!access(u, 'Purchase Order').c && !find('Purchase Order', "material_request=? AND status<>'Cancelled'", d.id).length && !find('Supplier Quotation', "material_request=? AND status='Received'", d.id).length,
+    run: (d, u) => { const rate = (item) => find('Purchase Order', "supplier=? AND status<>'Cancelled' ORDER BY created DESC", d.suggested_supplier).flatMap((o) => o.items).find((i) => i.item === item)?.rate ?? find('Supplier Quotation', 'supplier=? ORDER BY created DESC', d.suggested_supplier).flatMap((o) => o.items).find((i) => i.item === item)?.rate ?? raw('Item', item).standard_rate ?? 0; return { open: ['purchase-order', insert('Purchase Order', { supplier: d.suggested_supplier, project: d.project, material_request: d.id, expected_delivery: d.required_by < today() ? addDays(today(), 3) : d.required_by, items: d.items.map((i) => ({ item: i.item, qty: i.qty, unit: i.unit, rate: rate(i.item) })) }, u).id] }; },
+  },
   'Investor Payout.paid': { label: 'Mark as paid', show: (d, u) => may(u, 'Investor Payout') && d.status === 'Due', run: move('Investor Payout', 'Paid', 'Payout marked as paid') },
 };
 export const promises = async (conversation, user) => { const n = await findPromises(conversation, user); return { message: n ? `${n} possible promise${n > 1 ? 's' : ''} found. Check them under Commitment` : 'No new promises were found in this chat' }; };

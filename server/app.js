@@ -15,8 +15,10 @@ import { speechReady, transcribe } from './speech.js';
 import { inLanguage, bookVisit, openSlots, profile } from './property.js';
 import { calendar, investorView, stayOffers, upsertStay } from './hospitality.js';
 import { send, todayList, writeDrafts } from './today.js';
+import { build, buyer } from './routes.js';
+import { vendorPortal } from './vendors.js';
 import { buttonsFor, promises, reportFromNote, runAction } from './actions.js';
-import { canSeeFile, cookie, customerProjects, customerSeesDoc, endSession, limit, newSession, setPassword, userFor, verify } from './auth.js';
+import { canSeeFile, cookie, customerProjects, customerSeesDoc, customerSeesUpdate, endSession, limit, newSession, setPassword, userFor, verify } from './auth.js';
 
 export const app = express();
 app.disable('x-powered-by');
@@ -64,7 +66,7 @@ async function importMetaLead({ leadgen_id }) {
 api.use((req, res, next) => {
   if (!['GET', 'HEAD'].includes(req.method)) {
     const o = req.headers.origin; if (o) { let host; try { host = new URL(o).host; } catch { /* opaque origin */ } if (host !== req.headers.host) return res.status(403).json({ error: 'Cross-site request blocked' }); }
-    if (req.method !== 'DELETE' && !req.path.startsWith('/files') && req.path !== '/voice' && !req.is('application/json')) return res.status(415).json({ error: 'Send JSON' });
+    if (req.method !== 'DELETE' && !req.path.startsWith('/files') && !/^\/(voice|portal\/file|vendor\/\w+\/file)$/.test(req.path) && !req.is('application/json')) return res.status(415).json({ error: 'Send JSON' });
   }
   next();
 });
@@ -124,6 +126,9 @@ api.post('/public/chat', wrap(async (req) => {
 }));
 api.get('/public/chat/:token', wrap((req) => { const c = convByToken(req.params.token); return { status: c.status, messages: msgs(c.id, req.query.after).map(({ author, ...m }) => ({ ...m, name: m.sender === 'staff' ? titleOf('User', author) : undefined })) }; }));
 
+// ── Vendors and contractors, through their private link
+api.use('/vendor', vendorPortal);
+
 // ── Files
 const INLINE = { 'image/png': 1, 'image/jpeg': 1, 'image/webp': 1, 'image/gif': 1, 'application/pdf': 1 };
 api.get('/files/:id', (req, res) => {
@@ -149,10 +154,11 @@ portal.get('/', wrap((req) => {
   const c = raw('Customer', req.user.customer); const projects = customerProjects(c.id).map((id) => raw('Project', id)).filter(Boolean);
   const bookings = find('Booking', 'customer=? ORDER BY created DESC', c.id).map((b) => { const u = raw('Unit', b.unit); return { ...pub(b, 'id', 'status', 'booking_date', 'value'), unit: u.unit_no, unit_type: u.unit_type, area: u.area, project: titleOf('Project', b.project) }; });
   const payments = find('Payment', 'customer=? ORDER BY due_date', c.id).map((p) => pub(p, 'id', 'description', 'booking', 'due_date', 'amount', 'paid_amount', 'paid_on', 'reference', 'status'));
-  return { customer: pub(c, 'customer_name', 'category', 'phone', 'email', 'language'), languages: LANGUAGES, investments: investorView(c.id), stays: find('Stay', 'customer=? ORDER BY check_in DESC LIMIT 20', c.id).map((x) => ({ ...pub(x, 'id', 'status', 'check_in', 'check_out', 'nights', 'rooms', 'amount'), property: titleOf('Project', x.project), room_type: titleOf('Room Type', x.room_type) })), projects: projects.map((p) => ({ ...projCard(p), milestones: find('Milestone', 'project=? ORDER BY due_date', p.id).map((m) => pub(m, 'title', 'due_date', 'status', 'achieved_on')), updates: find('Project Update', 'project=? AND published=1 ORDER BY date DESC LIMIT 20', p.id).map((u) => pub(inLanguage(u, c.language), 'id', 'title', 'date', 'content', 'image')) })), bookings, payments, documents: find('Shared Document', "visibility<>'Internal'").filter((d) => customerSeesDoc(req.user, d)).map((d) => pub(d, 'id', 'title', 'type', 'file', 'created')), requests: find('Support Request', 'customer=? ORDER BY created DESC', c.id).map((r) => pub(r, 'id', 'subject', 'status', 'message', 'reply', 'created')), notifications: all('SELECT id, title, at, read FROM _notifications WHERE user=? ORDER BY id DESC LIMIT 20', req.user.id) };
+  return { customer: pub(c, 'customer_name', 'category', 'phone', 'email', 'language'), languages: LANGUAGES, investments: investorView(c.id), stays: find('Stay', 'customer=? ORDER BY check_in DESC LIMIT 20', c.id).map((x) => ({ ...pub(x, 'id', 'status', 'check_in', 'check_out', 'nights', 'rooms', 'amount'), property: titleOf('Project', x.project), room_type: titleOf('Room Type', x.room_type) })), projects: projects.map((p) => ({ ...projCard(p), milestones: find('Milestone', 'project=? ORDER BY due_date', p.id).map((m) => pub(m, 'title', 'due_date', 'status', 'achieved_on')), updates: find('Project Update', 'project=? AND published=1 ORDER BY date DESC LIMIT 40', p.id).filter((u) => customerSeesUpdate(c.id, u)).slice(0, 20).map((u) => pub(inLanguage(u, c.language), 'id', 'title', 'date', 'content', 'image')) })), bookings, payments, documents: find('Shared Document', "visibility<>'Internal'").filter((d) => customerSeesDoc(req.user, d)).map((d) => pub(d, 'id', 'title', 'type', 'file', 'created')), requests: find('Support Request', 'customer=? ORDER BY created DESC', c.id).map((r) => pub(r, 'id', 'subject', 'status', 'message', 'reply', 'created')), notifications: all('SELECT id, title, at, read FROM _notifications WHERE user=? ORDER BY id DESC LIMIT 20', req.user.id) };
 }));
 portal.post('/request', wrap((req) => { limit(`sup:${req.user.id}`, 20, 3600); const r = insert('Support Request', { customer: req.user.customer, subject: req.body.subject, message: req.body.message, owner: req.user.id }, SYSTEM); return { id: r.id }; }));
 portal.put('/language', wrap((req) => { if (!LANGUAGES.includes(req.body.language)) bad('Choose a language'); update('Customer', req.user.customer, { language: req.body.language }, SYSTEM); }));
+portal.use(buyer);
 api.use('/portal', portal);
 
 // ── Staff workspace
@@ -168,6 +174,8 @@ api.get('/availability', wrap((req) => calendar(req.user, req.query.from ? Strin
 api.post('/voice', express.raw({ type: 'audio/*', limit: '15mb' }), wrap(async (req) => { limit(`voice:${req.user.id}`, 30, 600); if (!Buffer.isBuffer(req.body) || !req.body.length) bad('The recording is empty'); return { text: await transcribe(req.body, String(req.headers['content-type']).split(';')[0]) }; }));
 api.post('/site-note', wrap((req) => { limit(`ai:${req.user.id}`, 60, 600); return reportFromNote(req.body.text, req.user); }));
 
+api.use(build);
+
 api.get('/dashboard/:module', wrap((req) => dashboard(req.params.module, req.user, req.query)));
 api.get('/dashboard/:module/brief', wrap((req) => { limit(`ai:${req.user.id}`, 60, 600); return brief(req.params.module, req.user); }));
 api.post('/ask', wrap((req) => { limit(`ai:${req.user.id}`, 60, 600); return askAnything(req.body.question, req.body.history, req.user, req.body.on); }));
@@ -182,12 +190,12 @@ api.post('/attendance/punch', wrap((req) => { const e = employeeOf(req.user); if
 
 // Empty lists that make no sense for this kind of project stay off its page.
 const HOTEL = ['Stay', 'Guest Request', 'Event Enquiry', 'Guest Review', 'Investment', 'Room', 'Room Type', 'Venue', 'Event Package'];
-const WRONG = { Hospitality: ['Unit', 'Site Visit', 'Commitment'], Property: HOTEL };
+const WRONG = { Hospitality: ['Unit', 'Site Visit', 'Commitment', 'Change Request'], Property: HOTEL };
 const full = (name, id, user) => {
   const d = def(name); const doc = getDoc(name, id, user); const a = access(user, name);
   const files = {}; const addFile = (v) => { if (v && !files[v]) files[v] = get('SELECT name, mime, size FROM _files WHERE id=?', v); };
   for (const f of d.data) { if (f.type === 'Attach') addFile(doc[f.name]); if (f.type === 'Table') for (const c of f.fields) if (c.type === 'Attach') doc[f.name].forEach((l) => addFile(l[c.name])); }
-  const links = DOCTYPES.filter((o) => access(user, o.name).r).flatMap((o) => o.data.filter((f) => f.type === 'Link' && f.options === name).map((f) => ({ doctype: o.name, slug: o.slug, field: f.name, label: f.label, count: getList(o.name, user, { filters: [[f.name, '=', id]], limit: 1 }).total, canCreate: !!access(user, o.name).c && !f.ro && !o.readonly }))).filter((l) => l.count || (l.canCreate && ['Follow Up', 'Quotation', 'Booking', 'Payment', 'Interview', 'Task', 'Milestone', 'Site Report', 'Material Request', 'Supplier Quotation', 'Shared Document', 'Project Update', 'Marketing Activity', 'Unit', 'Site Visit', 'Commitment', 'Stay', 'Guest Request', 'Event Enquiry', 'Guest Review', 'Investment', 'Room', 'Room Type', 'Venue', 'Event Package'].includes(l.doctype) && !(name === 'Project' && WRONG[doc.category === 'Hospitality' ? 'Hospitality' : 'Property'].includes(l.doctype))));
+  const links = DOCTYPES.filter((o) => access(user, o.name).r).flatMap((o) => o.data.filter((f) => f.type === 'Link' && f.options === name).map((f) => ({ doctype: o.name, slug: o.slug, field: f.name, label: f.label, count: getList(o.name, user, { filters: [[f.name, '=', id]], limit: 1 }).total, canCreate: !!access(user, o.name).c && !f.ro && !o.readonly }))).filter((l) => l.count || (l.canCreate && ['Follow Up', 'Quotation', 'Booking', 'Payment', 'Interview', 'Task', 'Milestone', 'Site Report', 'Material Request', 'Supplier Quotation', 'Shared Document', 'Project Update', 'Marketing Activity', 'Unit', 'Site Visit', 'Commitment', 'Stay', 'Guest Request', 'Event Enquiry', 'Guest Review', 'Investment', 'Room', 'Room Type', 'Venue', 'Event Package', 'Work Order', 'RA Bill', 'Snag', 'Change Request', 'BOQ Item', 'Stock Entry', 'Site Log'].includes(l.doctype) && !(name === 'Project' && WRONG[doc.category === 'Hospitality' ? 'Hospitality' : 'Property'].includes(l.doctype))));
   const buttons = buttonsFor(name, doc, user); const person = name === 'Customer' ? id : doc.customer || (doc.stay && raw('Stay', doc.stay)?.customer);
   if (name === 'Lead' && doc.status === 'Won' && access(user, name).w && !get('SELECT 1 ok FROM t_project WHERE customer=? AND instr(description, ?) > 0', doc.customer, doc.id)) buttons.push({ key: 'to_project', label: 'Hand to project team' });
   if (name === 'Supplier Quotation' && has(user, 'Purchase Manager') && raw('Material Request', doc.material_request).status === 'Approved') buttons.push({ key: 'select', label: 'Select and create order' });
@@ -227,7 +235,7 @@ api.post('/playground', wrap(async (req) => { if (!access(req.user, 'AI Test Cas
 // ── Administration
 api.use('/admin', (req, res, next) => (has(req.user) ? next() : res.status(403).json({ error: 'Only an administrator can open this page' })));
 api.get('/admin/settings', wrap(() => { const s = settings(); return { values: Object.fromEntries(Object.keys(DEFAULTS).map((k) => [k, s[k]])), erpnext: syncStatus(), connections: { ai: { ready: aiReady(), needs: ['ANTHROPIC_API_KEY'].filter((k) => !process.env[k]) }, whatsapp: { ready: whatsappReady() && !!process.env.META_APP_SECRET, needs: ['WHATSAPP_TOKEN', 'WHATSAPP_PHONE_ID', 'META_APP_SECRET', 'META_VERIFY_TOKEN'].filter((k) => !process.env[k]) }, meta: { ready: !!(process.env.META_PAGE_TOKEN && process.env.META_APP_SECRET), needs: ['META_PAGE_TOKEN', 'META_APP_SECRET', 'META_VERIFY_TOKEN'].filter((k) => !process.env[k]) }, speech: { ready: speechReady(), needs: ['SPEECH_URL', 'SPEECH_MODEL'].filter((k) => !process.env[k]) }, erpnext: { ready: erpReady(), needs: ['ERPNEXT_URL', 'ERPNEXT_API_KEY', 'ERPNEXT_API_SECRET'].filter((k) => !process.env[k]) } }, usage: all('SELECT feature, COUNT(*) calls, SUM(input_tokens) input, SUM(output_tokens) output FROM _ai_usage WHERE at>=? GROUP BY feature ORDER BY output DESC', addDays(today(), -30)) }; }));
-api.put('/admin/settings', wrap((req) => tx(() => { for (const [k, v] of Object.entries(req.body)) { if (!(k in DEFAULTS)) bad(`Unknown setting ${k}`); const num = typeof DEFAULTS[k] === 'number'; if (num && !(Number(v) >= 0 && Number(v) <= 720)) bad('Enter a number between 0 and 720', k); if (['late_after', 'visit_start', 'visit_end'].includes(k) && !/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) bad('Enter a time such as 09:30', k); saveSetting(k, num ? Number(v) : String(v).slice(0, 4000)); } const z = settings(); if (z.visit_end <= z.visit_start) bad('Must be after the first visit', 'visit_end'); })));
+api.put('/admin/settings', wrap((req) => tx(() => { for (const [k, v] of Object.entries(req.body)) { if (!(k in DEFAULTS)) bad(`Unknown setting ${k}`); const num = typeof DEFAULTS[k] === 'number'; const max = k === 'bank_balance' ? 1e12 : 720; if (num && !(Number(v) >= 0 && Number(v) <= max)) bad(max === 720 ? 'Enter a number between 0 and 720' : 'Enter an amount of 0 or more', k); if (k === 'site_url' && v && !/^https?:\/\/[^\s/]+$/.test(String(v).replace(/\/+$/, ''))) bad('Enter an address such as https://example.com', k); if (['late_after', 'visit_start', 'visit_end'].includes(k) && !/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) bad('Enter a time such as 09:30', k); saveSetting(k, num ? Number(v) : String(v).slice(0, 4000)); } const z = settings(); if (z.visit_end <= z.visit_start) bad('Must be after the first visit', 'visit_end'); })));
 api.post('/admin/password', wrap((req) => { const u = raw('User', String(req.body.user)); if (!u) bad('User not found'); setPassword(u.id, req.body.password); run('DELETE FROM _sessions WHERE user=?', u.id); log('User', u.id, 'edit', 'set a new password', req.user); }));
 api.post('/admin/erpnext/:action', wrap(async (req) => { if (!erpReady()) bad('Add the ERPNext address and API keys to the server settings first'); try { if (req.params.action === 'pull') { const r = await pull(); return { message: `Updated from ERPNext: ${Object.entries(r).map(([k, n]) => `${n} ${k.toLowerCase()}`).join(', ')}` }; } if (req.params.action === 'push') { const n = pushAll(); await pushPending(); return { message: `${n} records queued for ERPNext` }; } if (req.params.action === 'retry') { const n = run("UPDATE t_erpnext_sync_log SET status='Pending', attempts=0 WHERE status='Failed' AND direction='Push'").changes; await pushPending(); return { message: `Retried ${n} records` }; } } catch (e) { throw e instanceof AppError ? e : new AppError(502, `ERPNext could not be reached: ${e.message}`); } throw new AppError(404, 'Unknown action'); }));
 
