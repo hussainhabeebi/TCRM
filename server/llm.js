@@ -4,8 +4,10 @@ import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { run, now } from './db.js';
 import { AppError } from './engine.js';
 
-const MODEL = process.env.AI_MODEL;
-export const aiReady = () => !!(MODEL && (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN || process.env.ANTHROPIC_PROFILE));
+const MODEL = process.env.AI_MODEL || 'claude-haiku-5-5';
+// If a safety classifier declines, the API retries on a suitable model. Haiku has no such fallback.
+const FALLBACK = MODEL.includes('haiku') ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' };
+export const aiReady = () => !!(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN || process.env.ANTHROPIC_PROFILE);
 let client;
 
 export async function ask({ feature, user, system, messages, schema, effort = 'low' }) {
@@ -14,8 +16,7 @@ export async function ask({ feature, user, system, messages, schema, effort = 'l
   try {
     res = await client.beta.messages.parse({
       model: MODEL, max_tokens: 16000,
-      // If a safety classifier declines, the API retries on a suitable model.
-      betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
+      ...FALLBACK,
       system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
       messages, output_config: { effort, format: betaZodOutputFormat(schema) },
     });
