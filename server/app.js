@@ -64,6 +64,7 @@ api.use((req, res, next) => { req.user = userFor(req); next(); });
 api.post('/login', wrap((req, res) => {
   const email = String(req.body.email || '').trim().toLowerCase(); limit(`login:${req.ip}`, 30, 600); limit(`login:${email}`, 10, 600);
   const ok = verify(email, req.body.password); const u = raw('User', email);
+  if (!ok && !get('SELECT 1 ok FROM _auth LIMIT 1')) throw new AppError(503, 'No administrator has been set up yet. Set ADMIN_EMAIL and ADMIN_PASSWORD (at least 10 characters), then restart.');
   if (!ok || !u?.enabled) throw new AppError(401, 'That email and password do not match an active account');
   res.cookie('sid', newSession(email), { httpOnly: true, sameSite: 'lax', secure: req.secure, maxAge: 7 * 864e5, path: '/' }); return { home: isDesk(u) ? '/app' : '/portal' };
 }));
