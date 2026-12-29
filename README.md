@@ -57,6 +57,8 @@ Never rename or delete the `Talenmark` class or its migration in `wrangler.jsonc
 | AI & Enquiries | Website and WhatsApp conversations, knowledge, test cases, playground | Answers enquiries, collects details, hands over to a person |
 | Management | Figures and approvals across departments | Daily briefing, Ask AI |
 
+The home screen is an assistant: staff ask questions or say what to add or change, in plain words. It prepares the record, checks it against their access and the field rules, and saves only when they confirm. On any other page, **Ask AI** (Ctrl J) opens the same assistant beside the record they are viewing, and that record's details are sent with the question. A briefing is written when the home screen opens and kept for up to 30 minutes.
+
 AI advises and people decide: it never approves, rejects or sends a draft by itself. The enquiry agent replies on its own, but always hands over for price negotiation, complaints, payments or when someone asks for a person. Users only get answers from records they can open. Applicants' names and contact fields are not sent to the AI.
 
 ## Connections

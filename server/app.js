@@ -7,7 +7,7 @@ import { readFile, saveFile } from './store.js';
 import { AppError, SYSTEM, access, actionsFor, def, employeeOf, find, getDoc, getList, has, insert, isDesk, isLocked, log, raw, remove, report, titleOf, titlesFor, transition, update } from './engine.js';
 import { DOCTYPES, MODULES, VERTICALS, byName, bySlug } from './meta.js';
 import { handToProjects, leaveBalance, notify, punch, selectQuotation, usersWith } from './automation.js';
-import { addMessage, aiReady, askAnything, assist, brief, receive, runTest } from './ai.js';
+import { addMessage, aiReady, askAnything, assist, brief, homeBrief, homeData, receive, runTest } from './ai.js';
 import { dashboard } from './dashboards.js';
 import { erpReady, pull, pushAll, pushPending, syncStatus } from './erpnext.js';
 import { fetchMetaLead, queueWhatsApp, whatsappReady } from './messaging.js';
@@ -138,7 +138,9 @@ const jq = (v) => { if (!v) return undefined; try { return JSON.parse(v); } catc
 api.get('/meta', wrap((req) => ({ modules: MODULES.filter((m) => DOCTYPES.some((d) => d.module === m.name && access(req.user, d.name).r)), doctypes: Object.fromEntries(DOCTYPES.filter((d) => access(req.user, d.name).r).map(({ table, data, perms, own, ownEmployee, workflow, ...d }) => [d.name, { ...d, fields: d.fields.filter((x) => !x.hidden && !x.secret), workflow: workflow?.states, can: access(req.user, d.name) }])), today: today() })));
 api.get('/dashboard/:module', wrap((req) => dashboard(req.params.module, req.user, req.query)));
 api.get('/dashboard/:module/brief', wrap((req) => { limit(`ai:${req.user.id}`, 60, 600); return brief(req.params.module, req.user); }));
-api.post('/ask', wrap((req) => { limit(`ai:${req.user.id}`, 60, 600); return askAnything(req.body.question, req.body.history, req.user); }));
+api.post('/ask', wrap((req) => { limit(`ai:${req.user.id}`, 60, 600); return askAnything(req.body.question, req.body.history, req.user, req.body.on); }));
+api.get('/home', wrap((req) => homeData(req.user)));
+api.get('/home/brief', wrap((req) => { limit(`ai:${req.user.id}`, 60, 600); return homeBrief(req.user, req.query.fresh === '1'); }));
 api.get('/search', wrap((req) => { const q = String(req.query.q || '').trim(); if (q.length < 2) return []; const out = []; for (const d of DOCTYPES) { if (!access(req.user, d.name).r) continue; for (const r of getList(d.name, req.user, { q, limit: 4 }).rows) out.push({ doctype: d.name, slug: d.slug, id: r.id, title: titleOf(d.name, r.id) }); if (out.length > 24) break; } return out; }));
 api.get('/link/:slug', wrap((req) => { const d = def(dt(req)); if (!d.linkable && !access(req.user, d.name).r) throw new AppError(403, "You can't search these records"); const q = String(req.query.q || ''); const extra = req.query.project && d.data.some((x) => x.name === 'project') ? 'AND project=?' : ''; const guard = d.linkable ? '' : null; if (guard === null) return getList(d.name, req.user, { q: req.query.q, limit: 15 }).rows.map((r) => ({ id: r.id, title: titleOf(d.name, r.id) })); return all(`SELECT id FROM ${d.table} WHERE (${contains('id')} OR ${contains(`"${d.title}"`)}) ${d.name === 'User' ? "AND enabled=1 AND roles NOT LIKE '%\"Customer\"%'" : ''} ${extra} ORDER BY "${d.title}" LIMIT 15`, ...[q, q, ...(extra ? [String(req.query.project)] : [])]).map((r) => ({ id: r.id, title: titleOf(d.name, r.id) })); }));
 

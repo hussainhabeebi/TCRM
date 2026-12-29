@@ -14,3 +14,24 @@ test('enquiry: forced handover wins over the model and internal articles stay pr
 test('a refusal hands the customer to a person and tells staff to retry', async () => {
   reply.ai = { stop: 'refusal' }; const c = insert('Conversation', { channel: 'Website', token: 't2' }, SYSTEM); await ai.receive(c.id, 'hello'); assert.equal(raw('Conversation', c.id).status, 'Human'); await assert.rejects(ai.brief('Sales', admin), /usable answer/);
 });
+test('Ask AI prepares changes for a person to confirm and never saves them', async () => {
+  const lead = get('SELECT * FROM t_lead'); const n = get('SELECT COUNT(*) n FROM t_lead').n; const project = get('SELECT * FROM t_project');
+  const f = (o) => Object.entries(o).map(([field, value]) => ({ field, value }));
+  reply.ai = { answer: 'Prepared', table: null, sources: [], actions: [
+    { kind: 'create', doctype: 'Lead', id: null, reason: 'new', fields: f({ lead_name: 'Rahul', vertical: 'Real Estate', project_interest: project.project_name, next_follow_up: '2027-01-05T10:00', ai_score: '99', campaign: 'No such campaign' }) },
+    { kind: 'update', doctype: 'Lead', id: lead.id, reason: 'x', fields: f({ location: 'Somewhere new' }) },
+    { kind: 'create', doctype: 'User', id: null, reason: 'x', fields: f({ email: 'evil@example.com', full_name: 'E' }) },
+  ] };
+  const r = await ai.askAnything('add Rahul', [], admin, { doctype: 'Lead', id: lead.id }); const [make, change] = r.actions; const sent = seen.ai.at(-1).body;
+  assert.equal(r.actions.length, 2); // creating a login is not offered
+  assert.equal(make.values.project_interest, project.id); assert.equal(make.values.next_follow_up, '2027-01-05T04:30:00.000Z'); assert.ok(!('ai_score' in make.values)); assert.match(make.problems.join(), /Campaign/);
+  assert.equal(change.modified, lead.modified); assert.equal(change.show[0].was, lead.location); assert.ok(sent.messages.at(-1).content.includes('open_record')); assert.ok(sent.system[0].text.includes('Follow Up (create, update)'));
+  assert.equal(get('SELECT COUNT(*) n FROM t_lead').n, n); assert.equal(raw('Lead', lead.id).location, lead.location);
+});
+test('Ask AI offers only what the person may do, and keeps applicants out', async () => {
+  const site = raw('User', 'site@demo.example'); const lead = get('SELECT * FROM t_lead'); const app = get('SELECT * FROM t_job_applicant');
+  reply.ai = { answer: 'x', table: null, sources: [], actions: [{ kind: 'open', doctype: 'Lead', id: lead.id, reason: 'x', fields: [] }, { kind: 'create', doctype: 'Lead', id: null, reason: 'x', fields: [{ field: 'lead_name', value: 'A' }] }] };
+  const r = await ai.askAnything('hello', [], site, { doctype: 'Lead', id: lead.id }); assert.deepEqual(r.actions, []); assert.ok(seen.ai.at(-1).body.messages.at(-1).content.includes('"open_record":null'));
+  await ai.askAnything('hello', [], admin, { doctype: 'Job Applicant', id: app.id }); assert.ok(!JSON.stringify(seen.ai.at(-1).body).includes(app.applicant_name));
+  assert.ok(!ai.homeData(site).waiting.some((x) => x.slug === 'lead')); assert.ok(ai.homeData(admin).waiting.length);
+});

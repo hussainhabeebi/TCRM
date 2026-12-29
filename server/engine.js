@@ -130,7 +130,7 @@ export function titlesFor(d, rows) {
 const PHONE = /^\+?[\d\s()-]{7,20}$/; const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const normalizePhone = (v) => { const s = String(v || '').replace(/[^\d+]/g, ''); return /^[6-9]\d{9}$/.test(s) ? `+91${s}` : /^91[6-9]\d{9}$/.test(s) ? `+${s}` : s; };
 
-function coerce(fl, v, ctx) {
+export function coerce(fl, v, ctx) {
   if (v === undefined || v === null || v === '') return fl.type === 'Check' ? 0 : fl.type === 'Table' || fl.type === 'MultiSelect' ? [] : null;
   const bad = (m) => fail(400, `${fl.label}: ${m}`, fl.name);
   switch (fl.type) {
