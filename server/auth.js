@@ -32,12 +32,16 @@ export function isPublicRef({ doctype, docname }) {
   return (['Project', 'News Post'].includes(doctype) && !!d.published) || (doctype === 'Banner' && !!d.active) || (doctype === 'Shared Document' && d.visibility === 'Public');
 }
 export function customerProjects(customer) { return all("SELECT DISTINCT project FROM t_booking WHERE customer=? AND status<>'Cancelled' AND project IS NOT NULL UNION SELECT id FROM t_project WHERE customer=?", customer, customer).map((r) => r.project); }
+/** Updates for one tower are only for the buyers in that tower. */
+export function customerSeesUpdate(customer, u) { return !u.tower || !!get("SELECT 1 ok FROM t_booking b JOIN t_unit x ON x.id=b.unit WHERE b.customer=? AND b.project=? AND b.status<>'Cancelled' AND lower(IFNULL(x.tower,''))=lower(?)", customer, u.project, u.tower); }
+/** A site photo that staff shared, of this customer's own home, tower or project. */
+const ownHome = (customer, l) => !!l.share && (l.unit ? !!get("SELECT 1 ok FROM t_booking WHERE customer=? AND unit=? AND status<>'Cancelled'", customer, l.unit) : customerProjects(customer).includes(l.project) && customerSeesUpdate(customer, l));
 export function customerSeesDoc(user, d) { return !!user.customer && d.visibility !== 'Internal' && (d.customer ? d.customer === user.customer : d.visibility === 'Public' || (!!d.project && customerProjects(user.customer).includes(d.project))); }
 export function canSeeFile(user, id) {
   const refs = all('SELECT doctype, docname FROM _file_refs WHERE file=?', id);
   if (refs.some(isPublicRef)) return true; if (!user) return false;
   if (get('SELECT 1 ok FROM _files WHERE id=? AND owner=?', id, user.id)) return true;
-  if (user.roles.includes('Customer')) return refs.some((r) => { const d = raw(r.doctype, r.docname); return !!d && !!user.customer && ((r.doctype === 'Shared Document' && customerSeesDoc(user, d)) || (r.doctype === 'Project Update' && !!d.published && customerProjects(user.customer).includes(d.project))); });
+  if (user.roles.includes('Customer')) return refs.some((r) => { const d = raw(r.doctype, r.docname); return !!d && !!user.customer && ((r.doctype === 'Shared Document' && customerSeesDoc(user, d)) || (r.doctype === 'Project Update' && !!d.published && customerProjects(user.customer).includes(d.project) && customerSeesUpdate(user.customer, d)) || (r.doctype === 'Site Log' && ownHome(user.customer, d)) || (['Snag', 'Change Request'].includes(r.doctype) && d.customer === user.customer)); });
   return refs.some((r) => canRead(user, r.doctype, r.docname));
 }
 fileGuard.check = canSeeFile;

@@ -179,7 +179,8 @@ export function scoreAccuracy() {
 
 // ── Updates to buyers
 const Update = z.object({ title: z.string(), content: z.string(), translations: z.array(z.object({ language: z.enum(LANGUAGES), title: z.string(), content: z.string() })) });
-export const buyersOf = (project) => all("SELECT DISTINCT customer FROM t_booking WHERE project=? AND status<>'Cancelled'", project).map((r) => raw('Customer', r.customer));
+/** Everyone who bought in a project, or only in one tower of it. */
+export const buyersOf = (project, tower) => all("SELECT DISTINCT b.customer FROM t_booking b JOIN t_unit u ON u.id=b.unit WHERE b.project=? AND b.status<>'Cancelled' AND (?='' OR lower(IFNULL(u.tower,''))=lower(?))", project, tower || '', tower || '').map((r) => raw('Customer', r.customer));
 export async function draftBuyerUpdate(projectId, user) {
   if (!access(user, 'Project Update').c) throw new AppError(403, "You can't create project updates");
   const p = raw('Project', projectId); const since = get('SELECT MAX(date) d FROM t_project_update WHERE project=?', p.id).d || addDays(today(), -60);
@@ -194,7 +195,7 @@ export const inLanguage = (u, language) => ({ ...u, ...(u.translations?.find((t)
 export function sendUpdate(id, user) {
   const u = getDoc('Project Update', id, user); if (!access(user, 'Project Update').w) throw new AppError(403, "You can't send updates"); if (!u.published) bad('Read the update, then tick "Visible in customer app" before sending it'); if (u.sent_on) bad('This update was already sent');
   const project = titleOf('Project', u.project); let sent = 0; let blocked = 0;
-  for (const c of buyersOf(u.project)) {
+  for (const c of buyersOf(u.project, u.tower)) {
     if (!c.phone) continue; const x = inLanguage(u, c.language);
     const due = x.language ? null : find('Payment', "customer=? AND status<>'Paid' AND booking IN (SELECT id FROM t_booking WHERE project=?) ORDER BY due_date LIMIT 1", c.id, u.project)[0];
     const text = `${x.title}\n\n${x.content}${due ? `\n\nYour next payment: ${due.description}, ${inr(due.amount - (due.paid_amount || 0))}, due ${day(due.due_date)}.` : ''}`;
