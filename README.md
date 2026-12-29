@@ -63,7 +63,7 @@ AI advises and people decide: it never approves, rejects or sends a draft by its
 
 Set these in `.env` and restart (on Cloudflare, as secrets). Setup > Settings shows what is connected and what is missing.
 
-- **AI:** `ANTHROPIC_API_KEY` and `AI_MODEL`. Without both, AI screens use built-in rules and say so.
+- **AI:** `ANTHROPIC_API_KEY`. The model is Claude Haiku 5.5 unless `AI_MODEL` names another. Without a key, AI screens use built-in rules and say so.
 - **ERPNext:** `ERPNEXT_URL`, `ERPNEXT_API_KEY`, `ERPNEXT_API_SECRET`. Customers, suppliers and items sync both ways; the other mapped records are sent to ERPNext. Try it on a test site first, since custom mandatory fields can cause rejections (see the sync log).
 - **WhatsApp and Meta lead forms:** the `WHATSAPP_*` and `META_*` values. Webhook: `https://<your-domain>/api/webhooks/meta`.
 
