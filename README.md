@@ -37,7 +37,7 @@ npx wrangler secret put ADMIN_EMAIL
 npx wrangler secret put ADMIN_PASSWORD
 ```
 
-Sign in at `https://talenmark-one.<your-subdomain>.workers.dev/login`, then remove both admin secrets with `npx wrangler secret delete`. Add the connection values below the same way, with `npx wrangler secret put NAME`. Later updates only need `npm run deploy`; data is kept.
+Sign in at `https://tcrm.<your-subdomain>.workers.dev/login`, then remove both admin secrets with `npx wrangler secret delete`. Add the connection values below the same way, with `npx wrangler secret put NAME`. Later updates only need `npm run deploy`; data is kept.
 
 **Automatic updates:** `.github/workflows/deploy.yml` tests and publishes every push to `main`. In GitHub, under Settings > Secrets and variables > Actions, add `CLOUDFLARE_API_TOKEN` (made with Cloudflare's "Edit Cloudflare Workers" template) and `CLOUDFLARE_ACCOUNT_ID`. The Worker must already exist under the `name` in `wrangler.jsonc`, so do the first deployment by hand. Don't also connect the repository under the Worker's Build settings, or each update is published twice.
 
