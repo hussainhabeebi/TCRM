@@ -37,7 +37,9 @@ npx wrangler secret put ADMIN_EMAIL
 npx wrangler secret put ADMIN_PASSWORD
 ```
 
-Sign in at `https://talenmark-one.<your-subdomain>.workers.dev/login`, then remove both admin secrets with `npx wrangler secret delete`. Add the connection values below the same way, with `npx wrangler secret put NAME`. Later updates only need `npm run deploy`; data is kept.
+Sign in at `https://tcrm.<your-subdomain>.workers.dev/login`, then remove both admin secrets with `npx wrangler secret delete`. Add the connection values below the same way, with `npx wrangler secret put NAME`. Later updates only need `npm run deploy`; data is kept.
+
+**Automatic updates:** `.github/workflows/deploy.yml` tests and publishes every push to `main`. In GitHub, under Settings > Secrets and variables > Actions, add `CLOUDFLARE_API_TOKEN` (made with Cloudflare's "Edit Cloudflare Workers" template) and `CLOUDFLARE_ACCOUNT_ID`. The Worker must already exist under the `name` in `wrangler.jsonc`, so do the first deployment by hand. Don't also connect the repository under the Worker's Build settings, or each update is published twice.
 
 For a demo instead, use the secret `DEMO_PASSWORD` (at least 10 characters) in place of the admin secrets, and deploy with `npm run deploy -- --var DEMO_DATA:1`. Demo data loads only into an empty database, so use a different `name` in `wrangler.jsonc` for the demo.
 
@@ -58,13 +60,15 @@ Never rename or delete the `Talenmark` class or its migration in `wrangler.jsonc
 | AI & Enquiries | Website and WhatsApp conversations, knowledge, test cases, playground | Answers enquiries, suggests real available homes, books site visits, takes stay and event requests, hands over to a person |
 | Management | Figures and approvals across departments | Daily briefing, Ask AI |
 
+The home screen is an assistant: staff ask questions or say what to add or change, in plain words. It prepares the record, checks it against their access and the field rules, and saves only when they confirm. Below it, sales staff see who to contact first, with a message ready to approve. On any other page, **Ask AI** (Ctrl J) opens the same assistant beside the record they are viewing, and that record's details are sent with the question. A briefing is written when the home screen opens and kept for up to 30 minutes.
+
 AI advises and people decide: prices, discounts, stays, proposals, updates to buyers and payouts always wait for a person, and drafts are sent only when someone approves them. The enquiry agent replies on its own and can confirm a site visit in a free time (switch this off in Settings). It always hands over for price negotiation, complaints, payments or when someone asks for a person. Users only get answers from records they can open. Applicants' names and contact fields are not sent to the AI.
 
 ## Connections
 
 Set these in `.env` and restart (on Cloudflare, as secrets). Setup > Settings shows what is connected and what is missing.
 
-- **AI:** `ANTHROPIC_API_KEY` and `AI_MODEL`. Without both, AI screens use built-in rules and say so.
+- **AI:** `ANTHROPIC_API_KEY`. The model is Claude Haiku 5.5 unless `AI_MODEL` names another. Without a key, AI screens use built-in rules and say so.
 - **ERPNext:** `ERPNEXT_URL`, `ERPNEXT_API_KEY`, `ERPNEXT_API_SECRET`. Customers, suppliers and items sync both ways; the other mapped records are sent to ERPNext. Try it on a test site first, since custom mandatory fields can cause rejections (see the sync log).
 - **WhatsApp and Meta lead forms:** the `WHATSAPP_*` and `META_*` values. Webhook: `https://<your-domain>/api/webhooks/meta`, subscribed to `messages` and `leadgen`. More than 24 hours after a customer's last message, WhatsApp only accepts approved templates: create them in WhatsApp Manager, then add each one under Setup > Message Template. Messages without one wait in Message Log as "Needs Template".
 - **Voice notes:** `SPEECH_URL`, `SPEECH_MODEL` and, if the service needs one, `SPEECH_API_KEY`. Without them, staff can type or dictate with the phone keyboard. Recordings go to the service you choose, so check its terms and its quality in Malayalam.
